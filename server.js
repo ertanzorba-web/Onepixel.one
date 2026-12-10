@@ -16,6 +16,7 @@ async function expireReservations(){
  await c.query('COMMIT');
  }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
 }
+app.get('/reservation-test',(req,res)=>res.sendFile(require('path').join(__dirname,'reservation-test.html')));
 app.get('/health',async(req,res)=>{try{await pool.query('SELECT 1');res.json({ok:true,mode:'staging'})}catch{res.status(503).json({ok:false})}});
 app.get('/api/occupied',async(req,res)=>{try{await expireReservations();const r=await pool.query('SELECT cell FROM occupied_cells ORDER BY cell');res.json(r.rows.map(x=>x.cell))}catch{res.status(503).json({error:'Unavailable'})}});
 app.post('/api/reserve',async(req,res)=>{
