@@ -23,6 +23,25 @@ app.get('/api/readiness',async(req,res)=>{
  res.json({ok:r.rows[0].reserved===6&&m.rows[0].migrations===1,special_blocks:r.rows[0].reserved,mode:'staging'});
  }catch{res.status(503).json({ok:false})}
 });
+app.get('/api/self-test',async(req,res)=>{
+ const c=await pool.connect().catch(()=>null);
+ if(!c)return res.status(503).json({ok:false});
+ try{
+ await c.query('BEGIN');
+ await c.query('SELECT pg_advisory_xact_lock(7192026)');
+ const free=await c.query('SELECT n FROM generate_series(0,9999) n WHERE NOT EXISTS (SELECT 1 FROM occupied_cells WHERE cell=n) LIMIT 1');
+ if(!free.rowCount)throw Error('No free cell');
+ const n=free.rows[0].n;
+ const args=['TEST','test@example.invalid','https://example.invalid',n%100,Math.floor(n/100),1,1];
+ await c.query('SELECT reserve_space($1,$2,$3,$4,$5,$6,$7)',args);
+ await c.query('SAVEPOINT duplicate_test');
+ let rejected=false;
+ try{await c.query('SELECT reserve_space($1,$2,$3,$4,$5,$6,$7)',args)}catch(e){rejected=e.code==='23505'}
+ await c.query('ROLLBACK TO SAVEPOINT duplicate_test');
+ await c.query('ROLLBACK');
+ res.json({ok:rejected,duplicate_rejected:rejected,test_data_retained:false});
+ }catch{await c.query('ROLLBACK').catch(()=>{});res.status(503).json({ok:false})}finally{c.release()}
+});
 async function start(){
  if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL required');
  const c=await pool.connect();
