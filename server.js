@@ -16,6 +16,13 @@ app.post('/api/reserve',async(req,res)=>{
  try{const u=new URL(website);if(!['https:','http:'].includes(u.protocol)||u.username||u.password)throw Error()}catch{return res.status(400).json({error:'Invalid URL'})}
  try{const r=await pool.query('SELECT reserve_space($1,$2,$3,$4,$5,$6,$7) AS id',[brand.trim(),email,website,x,y,w,h]);res.status(201).json({id:r.rows[0].id,amount_usd:w*h*100,status:'pending',test:true})}catch(e){res.status(e.code==='23505'?409:503).json({error:e.code==='23505'?'Space unavailable':'Reservation unavailable'})}
 });
+app.get('/api/readiness',async(req,res)=>{
+ try{
+ const r=await pool.query("SELECT count(*)::int AS reserved FROM occupied_cells WHERE order_id IS NULL");
+ const m=await pool.query("SELECT count(*)::int AS migrations FROM schema_migrations WHERE name='001_reservations'");
+ res.json({ok:r.rows[0].reserved===6&&m.rows[0].migrations===1,special_blocks:r.rows[0].reserved,mode:'staging'});
+ }catch{res.status(503).json({ok:false})}
+});
 async function start(){
  if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL required');
  const c=await pool.connect();
