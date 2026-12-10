@@ -52,6 +52,39 @@ app.get('/api/self-test',async(req,res)=>{
  res.json({ok:rejected,duplicate_rejected:rejected,test_data_retained:false});
  }catch{await c.query('ROLLBACK').catch(()=>{});res.status(503).json({ok:false})}finally{c.release()}
 });
+const crypto=require('crypto');
+const scrypt=require('util').promisify(crypto.scrypt);
+const digest=t=>crypto.createHash('sha256').update(t).digest('hex');
+app.post('/api/register',async(req,res)=>{
+ if(process.env.ENABLE_ACCOUNTS!=='true')return res.status(503).json({error:'Accounts disabled'});
+ const {email,password}=req.body||{};
+ if(typeof email!=='string'||email.length>254||!/^\S+@\S+\.\S+$/.test(email)||typeof password!=='string'||password.length<12||password.length>128)return res.status(400).json({error:'Invalid credentials'});
+ try{const salt=crypto.randomBytes(16).toString('hex');const hash=(await scrypt(password,salt,64)).toString('hex');
+ await pool.query('INSERT INTO customers(email,password_hash) VALUES($1,$2) ON CONFLICT(email) DO NOTHING',[email.trim().toLowerCase(),salt+':'+hash]);
+ res.status(202).json({message:'Email verification required'});
+ }catch{res.status(503).json({error:'Unavailable'})}
+});
+app.post('/api/login',async(req,res)=>{
+ if(process.env.ENABLE_ACCOUNTS!=='true')return res.status(503).json({error:'Accounts disabled'});
+ const {email,password}=req.body||{};
+ if(typeof email!=='string'||email.length>254||typeof password!=='string'||password.length>128)return res.status(400).json({error:'Invalid credentials'});
+ try{const r=await pool.query('SELECT id,password_hash,verified_at FROM customers WHERE email=$1',[email.trim().toLowerCase()]);
+ const u=r.rows[0];const [salt,hash]=(u?.password_hash||'00000000000000000000000000000000:'+ '0'.repeat(128)).split(':');
+ const valid=crypto.timingSafeEqual(await scrypt(password,salt,64),Buffer.from(hash,'hex'));
+ if(!valid||!u?.verified_at)return res.status(401).json({error:'Invalid credentials or unverified account'});
+ const token=crypto.randomBytes(32).toString('hex');
+ await pool.query("INSERT INTO customer_sessions VALUES($1,$2,now()+interval '1 day')",[digest(token),u.id]);
+ res.cookie('onepixel_session',token,{httpOnly:true,secure:true,sameSite:'strict',maxAge:86400000,path:'/api'});res.json({ok:true});
+ }catch{res.status(503).json({error:'Unavailable'})}
+});
+app.get('/api/customer',async(req,res)=>{
+ const token=(req.headers.cookie||'').match(/(?:^|;\s*)onepixel_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+ if(!token)return res.sendStatus(401);
+ try{const r=await pool.query('SELECT c.id,c.email FROM customer_sessions s JOIN customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.verified_at IS NOT NULL',[digest(token)]);
+ if(!r.rowCount)return res.sendStatus(401);
+ const o=await pool.query('SELECT id,brand,x,y,w,h,amount_usd,status,expires_at FROM orders WHERE customer_id=$1',[r.rows[0].id]);res.set('Cache-Control','no-store').json({email:r.rows[0].email,orders:o.rows});
+ }catch{res.sendStatus(503)}
+});
 async function start(){
  if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL required');
  const c=await pool.connect();
