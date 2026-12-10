@@ -1,0 +1,3 @@
+CREATE TABLE customers(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),email text UNIQUE NOT NULL, password_hash text NOT NULL, verified_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE customer_sessions(token_hash text PRIMARY KEY,customer_id uuid NOT NULL REFERENCES customers(id) ON DELETE CASCADE,expires_at timestamptz NOT NULL);
+ALTER TABLE orders ADD COLUMN customer_id uuid REFERENCES customers(id);
