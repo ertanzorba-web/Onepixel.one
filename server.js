@@ -64,6 +64,8 @@ async function start(){
  await c.query(require('fs').readFileSync(require('path').join(__dirname,'db/001_reservations.sql'),'utf8'));
  await c.query("INSERT INTO schema_migrations(name) VALUES ('001_reservations')");
  }
+ const m=await c.query("SELECT name FROM schema_migrations WHERE name='002_customers'");
+ if(!m.rowCount){await c.query(require('fs').readFileSync(require('path').join(__dirname,'db/002_customers.sql'),'utf8'));await c.query("INSERT INTO schema_migrations(name) VALUES ('002_customers')");}
  await c.query('COMMIT');
  }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
  app.listen(process.env.PORT||3000,'0.0.0.0');
