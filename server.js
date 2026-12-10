@@ -16,4 +16,20 @@ app.post('/api/reserve',async(req,res)=>{
  try{const u=new URL(website);if(!['https:','http:'].includes(u.protocol)||u.username||u.password)throw Error()}catch{return res.status(400).json({error:'Invalid URL'})}
  try{const r=await pool.query('SELECT reserve_space($1,$2,$3,$4,$5,$6,$7) AS id',[brand.trim(),email,website,x,y,w,h]);res.status(201).json({id:r.rows[0].id,amount_usd:w*h*100,status:'pending',test:true})}catch(e){res.status(e.code==='23505'?409:503).json({error:e.code==='23505'?'Space unavailable':'Reservation unavailable'})}
 });
-app.listen(process.env.PORT||3000,'0.0.0.0');
+async function start(){
+ if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL required');
+ const c=await pool.connect();
+ try{
+ await c.query('BEGIN');
+ await c.query('SELECT pg_advisory_xact_lock(7192026)');
+ await c.query('CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY)');
+ const r=await c.query("SELECT name FROM schema_migrations WHERE name='001_reservations'");
+ if(!r.rowCount){
+ await c.query(require('fs').readFileSync(require('path').join(__dirname,'db/001_reservations.sql'),'utf8'));
+ await c.query("INSERT INTO schema_migrations(name) VALUES ('001_reservations')");
+ }
+ await c.query('COMMIT');
+ }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
+ app.listen(process.env.PORT||3000,'0.0.0.0');
+}
+start().catch(e=>{console.error('Startup migration failed',e.code||'unknown');process.exit(1)});
