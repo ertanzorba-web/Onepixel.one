@@ -169,6 +169,44 @@ app.post('/api/customer/orders/:id/profile',async(req,res)=>{
  try{const id=await customerId(req);if(!id)return res.sendStatus(401);
  const r=await pool.query("UPDATE orders SET country=$1,sector=$2,display_price=$5,business_address=$6,business_phone=$7,public_email=$8,whatsapp=$9 WHERE id=$3 AND customer_id=$4 AND status='pending' AND expires_at>now() RETURNING id",[country,sector,req.params.id,id,price,address,phone,public_email,whatsapp]);res.sendStatus(r.rowCount?204:409)}catch{res.sendStatus(503)}
 });
+app.get('/customer',(req,res)=>{res.set('Cache-Control','no-store').type('html').send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ONEPIXEL Customer</title><style>body{font:16px system-ui;max-width:680px;margin:30px auto;padding:16px;color:#101827}input,button{font:inherit;padding:10px;margin:5px 0;max-width:100%;box-sizing:border-box}input{width:100%}button{background:#0079ef;color:white;border:0;border-radius:8px}section{border:1px solid #ddd;padding:16px;margin:12px 0;border-radius:12px}</style><h1>ONE<span style="color:#0079ef">PIXEL</span></h1><p>Customer account — testing only. Do not send money.</p><a href="https://onepixel.one">Home</a> · <a href="/showcase">Business directory</a><section><form id="register"><label>Email<input name="email" type="email" required></label><button>Request verification email</button></form><form id="login"><label>Email<input name="email" type="email" required></label><label>Password<input name="password" type="password" required maxlength="128"></label><button>Sign in</button></form><button id="logout">Sign out</button></section><section><h2>Your test reservations</h2><form id="reserve"><label>Brand<input name="brand" required maxlength="100"></label><label>Website<input name="website" type="url" required></label><label>Column (0–99)<input name="x" type="number" min="0" max="99" required></label><label>Row (0–99)<input name="y" type="number" min="0" max="99" required></label><label>Width in blocks<input name="w" type="number" min="1" max="100" value="1" required></label><label>Height in blocks<input name="h" type="number" min="1" max="100" value="1" required></label><button>Reserve test space</button></form><button id="refresh">Refresh reservations</button><pre id="orders" style="white-space:pre-wrap"></pre></section><p id="status" role="status"></p><script>const q=id=>document.getElementById(id);async function api(path,body){const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error('Request failed ('+r.status+')');return r.status===204?{}:r.json()}async function refresh(){try{const r=await api('/api/customer');q('orders').textContent=r.orders.map(o=>o.brand+' | 
+ if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL required');
+ const c=await pool.connect();
+ try{
+ await c.query('BEGIN');
+ await c.query('SELECT pg_advisory_xact_lock(7192026)');
+ await c.query('CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY)');
+ const r=await c.query("SELECT name FROM schema_migrations WHERE name='001_reservations'");
+ if(!r.rowCount){
+ await c.query(require('fs').readFileSync(require('path').join(__dirname,'db/001_reservations.sql'),'utf8'));
+ await c.query("INSERT INTO schema_migrations(name) VALUES ('001_reservations')");
+ }
+ const m=await c.query("SELECT name FROM schema_migrations WHERE name='002_customers'");
+ if(!m.rowCount){await c.query(require('fs').readFileSync(require('path').join(__dirname,'db/002_customers.sql'),'utf8'));await c.query("INSERT INTO schema_migrations(name) VALUES ('002_customers')");}
+ await c.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS artwork bytea, ADD COLUMN IF NOT EXISTS payment_reference text, ADD COLUMN IF NOT EXISTS paid_at timestamptz, ADD COLUMN IF NOT EXISTS country text, ADD COLUMN IF NOT EXISTS sector text, ADD COLUMN IF NOT EXISTS display_price text, ADD COLUMN IF NOT EXISTS business_address text, ADD COLUMN IF NOT EXISTS business_phone text, ADD COLUMN IF NOT EXISTS public_email text, ADD COLUMN IF NOT EXISTS whatsapp text');
+ await c.query('CREATE UNIQUE INDEX IF NOT EXISTS orders_payment_reference_unique ON orders(payment_reference) WHERE payment_reference IS NOT NULL');
+ await c.query('CREATE TABLE IF NOT EXISTS verification_requests(token_hash text PRIMARY KEY,email text NOT NULL,expires_at timestamptz NOT NULL)');
+ await c.query('COMMIT');
+ }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
+ const server=app.listen(process.env.PORT||3000,'0.0.0.0',async()=>{
+ if(process.env.RUN_STARTUP_TESTS!=='true')return;
+ const base='http://127.0.0.1:'+(process.env.PORT||3000);
+ for(const [path,body,expected] of [['/api/register',{email:'invalid'},400],['/api/login',{email:'test@example.invalid',password:'invalid-test-password'},401],...(process.env.RUN_EMAIL_TEST==='true'?[['/api/register',{email:'ertanzorba@gmail.com'},202]]:[])]){
+ try{const response=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});console.log('ONEPIXEL_TEST',path,response.status,response.status===expected?'PASS':'FAIL')}catch{console.log('ONEPIXEL_TEST',path,'FAIL')}
+ }
+ for(const path of ['/api/customer','/api/admin/orders']){
+ try{const response=await fetch(base+path);console.log('ONEPIXEL_TEST',path,response.status,response.status===401?'PASS':'FAIL')}catch{console.log('ONEPIXEL_TEST',path,'FAIL')}
+ }
+ for(const path of ['/health','/api/readiness','/api/self-test','/api/published','/showcase']){
+ try{const response=await fetch('http://127.0.0.1:'+(process.env.PORT||3000)+path,{signal:AbortSignal.timeout(15000)});
+ const result=path==='/health'||path==='/api/readiness'||path==='/api/self-test'?await response.json():null;
+ console.log('ONEPIXEL_TEST',path,response.status,response.ok&&(!result||result.ok===true)?'PASS':'FAIL');
+ }catch{console.log('ONEPIXEL_TEST',path,'FAIL')}
+ }
+ });
+}
+start().catch(e=>{console.error('Startup migration failed',e.code||'unknown');process.exit(1)});
++o.amount_usd+' | '+o.status+' | '+o.id).join('\\n')||'No reservations'}catch{q('orders').textContent='Sign in to see reservations'}}for(const id of ['register','login','reserve'])q(id).onsubmit=async e=>{e.preventDefault();const data=Object.fromEntries(new FormData(e.target));if(id==='reserve')for(const k of ['x','y','w','h'])data[k]=Number(data[k]);try{await api('/api/'+(id==='reserve'?'customer/reserve':id),data);q('status').textContent=id==='register'?'Check your email.':'Success';refresh()}catch(e){q('status').textContent=e.message}};q('logout').onclick=async()=>{try{await api('/api/logout',{});refresh()}catch(e){q('status').textContent=e.message}};q('refresh').onclick=refresh;refresh();</script></html>`)});
 async function start(){
  if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL required');
  const c=await pool.connect();
