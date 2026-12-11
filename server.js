@@ -4,6 +4,7 @@ const {rateLimit}=require('express-rate-limit');
 const app=express();
 app.disable('x-powered-by');
 app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'});next()});
+app.use((req,res,next)=>{const origin=req.get('Origin');if(req.method==='GET'&&['/api/published','/api/occupied'].includes(req.path)&&['https://onepixel.one','https://www.onepixel.one','https://onepixel-one.onrender.com'].includes(origin)){res.set('Access-Control-Allow-Origin',origin);res.vary('Origin')}next()});
 app.set('trust proxy',1);
 app.use(express.json({limit:'16kb'}));
 app.use('/api',rateLimit({windowMs:60000,limit:30}));
