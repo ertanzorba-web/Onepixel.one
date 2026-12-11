@@ -172,6 +172,13 @@ async function start(){
  }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
  const server=app.listen(process.env.PORT||3000,'0.0.0.0',async()=>{
  if(process.env.RUN_STARTUP_TESTS!=='true')return;
+ const base='http://127.0.0.1:'+(process.env.PORT||3000);
+ for(const [path,body,expected] of [['/api/register',{email:'invalid'},400],['/api/login',{email:'test@example.invalid',password:'invalid-test-password'},401],...(process.env.RUN_EMAIL_TEST==='true'?[['/api/register',{email:'ertanzorba@gmail.com'},202]]:[])]){
+ try{const response=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});console.log('ONEPIXEL_TEST',path,response.status,response.status===expected?'PASS':'FAIL')}catch{console.log('ONEPIXEL_TEST',path,'FAIL')}
+ }
+ for(const path of ['/api/customer','/api/admin/orders']){
+ try{const response=await fetch(base+path);console.log('ONEPIXEL_TEST',path,response.status,response.status===401?'PASS':'FAIL')}catch{console.log('ONEPIXEL_TEST',path,'FAIL')}
+ }
  for(const path of ['/health','/api/readiness','/api/self-test','/api/published','/showcase']){
  try{const response=await fetch('http://127.0.0.1:'+(process.env.PORT||3000)+path,{signal:AbortSignal.timeout(15000)});
  const result=path==='/health'||path==='/api/readiness'||path==='/api/self-test'?await response.json():null;
