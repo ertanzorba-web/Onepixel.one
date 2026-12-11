@@ -118,6 +118,22 @@ app.post('/api/customer/orders/:id/artwork',express.raw({type:'image/png',limit:
  const r=await pool.query("UPDATE orders SET artwork=$1 WHERE id=$2 AND customer_id=$3 AND status='pending' AND expires_at>now() AND w*10*$4=h*10*$5 RETURNING id",[req.body,req.params.id,id,h,w]);res.sendStatus(r.rowCount?204:409);
  }catch{res.sendStatus(503)}
 });
+function adminAuth(req,res,next){
+ const key=process.env.ADMIN_API_KEY, supplied=req.get('Authorization')||'';
+ if(!key||key.length<32||!crypto.timingSafeEqual(Buffer.from(digest(supplied)),Buffer.from(digest('Bearer '+key))))return res.sendStatus(401);
+ res.set('Cache-Control','no-store');next();
+}
+app.get('/api/admin/orders',adminAuth,async(req,res)=>{
+ try{await expireReservations();const r=await pool.query('SELECT id,brand,email,website,amount_usd,status,expires_at,artwork IS NOT NULL AS has_artwork FROM orders ORDER BY created_at DESC LIMIT 200');res.json(r.rows)}catch{res.sendStatus(503)}
+});
+app.post('/api/admin/orders/:id/payment',adminAuth,async(req,res)=>{
+ const {reference,amount_usd}=req.body||{};
+ if(typeof reference!=='string'||reference.length<3||reference.length>120||!Number.isSafeInteger(amount_usd)||amount_usd<100)return res.sendStatus(400);
+ try{const r=await pool.query("UPDATE orders SET status='paid',payment_reference=$1,paid_at=now() WHERE id=$2 AND status='pending' AND expires_at>now() AND amount_usd=$3 AND customer_id IS NOT NULL RETURNING id",[reference,req.params.id,amount_usd]);res.sendStatus(r.rowCount?204:409)}catch(e){res.sendStatus(e.code==='23505'?409:503)}
+});
+app.post('/api/admin/orders/:id/publish',adminAuth,async(req,res)=>{
+ try{const r=await pool.query("UPDATE orders SET status='published' WHERE id=$1 AND status='paid' AND artwork IS NOT NULL RETURNING id",[req.params.id]);res.sendStatus(r.rowCount?204:409)}catch{res.sendStatus(503)}
+});
 async function start(){
  if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL required');
  const c=await pool.connect();
@@ -132,7 +148,8 @@ async function start(){
  }
  const m=await c.query("SELECT name FROM schema_migrations WHERE name='002_customers'");
  if(!m.rowCount){await c.query(require('fs').readFileSync(require('path').join(__dirname,'db/002_customers.sql'),'utf8'));await c.query("INSERT INTO schema_migrations(name) VALUES ('002_customers')");}
- await c.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS artwork bytea');
+ await c.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS artwork bytea, ADD COLUMN IF NOT EXISTS payment_reference text, ADD COLUMN IF NOT EXISTS paid_at timestamptz');
+ await c.query('CREATE UNIQUE INDEX IF NOT EXISTS orders_payment_reference_unique ON orders(payment_reference) WHERE payment_reference IS NOT NULL');
  await c.query('CREATE TABLE IF NOT EXISTS verification_requests(token_hash text PRIMARY KEY,email text NOT NULL,expires_at timestamptz NOT NULL)');
  await c.query('COMMIT');
  }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
