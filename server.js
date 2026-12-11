@@ -194,6 +194,8 @@ app.get('/customer',(req,res)=>{res.set('Cache-Control','no-store').type('html')
  for(const [path,body,expected] of [['/api/register',{email:'invalid'},400],['/api/login',{email:'test@example.invalid',password:'invalid-test-password'},401],...(process.env.RUN_EMAIL_TEST==='true'?[['/api/register',{email:'ertanzorba@gmail.com'},202]]:[])]){
  try{const response=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});console.log('ONEPIXEL_TEST',path,response.status,response.status===expected?'PASS':'FAIL')}catch{console.log('ONEPIXEL_TEST',path,'FAIL')}
  }
+ try{const response=await fetch(base+'/customer');const html=await response.text();console.log('ONEPIXEL_TEST customer-ui',response.status,response.ok&&html.includes('id="artwork"')&&html.includes('id="profile"')?'PASS':'FAIL')}catch{console.log('ONEPIXEL_TEST customer-ui FAIL')}
+ try{const response=await fetch(base+'/api/customer/reserve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({brand:'TEST',website:'https://example.invalid',x:1,y:1,w:1,h:1})});console.log('ONEPIXEL_TEST reservation-auth',response.status,response.status===401?'PASS':'FAIL')}catch{console.log('ONEPIXEL_TEST reservation-auth FAIL')}
  for(const path of ['/api/customer','/api/admin/orders']){
  try{const response=await fetch(base+path);console.log('ONEPIXEL_TEST',path,response.status,response.status===401?'PASS':'FAIL')}catch{console.log('ONEPIXEL_TEST',path,'FAIL')}
  }
