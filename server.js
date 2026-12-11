@@ -134,6 +134,7 @@ app.post('/api/admin/orders/:id/payment',adminAuth,async(req,res)=>{
 app.post('/api/admin/orders/:id/publish',adminAuth,async(req,res)=>{
  try{const r=await pool.query("UPDATE orders SET status='published' WHERE id=$1 AND status='paid' AND artwork IS NOT NULL RETURNING id",[req.params.id]);res.sendStatus(r.rowCount?204:409)}catch{res.sendStatus(503)}
 });
+app.get('/admin',(req,res)=>{res.set('Cache-Control','no-store');res.sendFile(require('path').join(__dirname,'admin.html'))});
 async function start(){
  if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL required');
  const c=await pool.connect();
