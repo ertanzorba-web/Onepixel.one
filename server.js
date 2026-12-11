@@ -56,13 +56,31 @@ const crypto=require('crypto');
 const scrypt=require('util').promisify(crypto.scrypt);
 const digest=t=>crypto.createHash('sha256').update(t).digest('hex');
 app.post('/api/register',async(req,res)=>{
- if(process.env.ENABLE_ACCOUNTS!=='true')return res.status(503).json({error:'Accounts disabled'});
- const {email,password}=req.body||{};
- if(typeof email!=='string'||email.length>254||!/^\S+@\S+\.\S+$/.test(email)||typeof password!=='string'||password.length<12||password.length>128)return res.status(400).json({error:'Invalid credentials'});
- try{const salt=crypto.randomBytes(16).toString('hex');const hash=(await scrypt(password,salt,64)).toString('hex');
- await pool.query('INSERT INTO customers(email,password_hash) VALUES($1,$2) ON CONFLICT(email) DO NOTHING',[email.trim().toLowerCase(),salt+':'+hash]);
- res.status(202).json({message:'Email verification required'});
- }catch{res.status(503).json({error:'Unavailable'})}
+ if(process.env.ENABLE_ACCOUNTS!=='true'||!process.env.RESEND_API_KEY||!process.env.RESEND_FROM||!process.env.PUBLIC_BASE_URL)return res.status(503).json({error:'Accounts disabled'});
+ const {email}=req.body||{};
+ if(typeof email!=='string'||email.length>254||!/^\S+@\S+\.\S+$/.test(email))return res.status(400).json({error:'Invalid email'});
+ try{
+ const token=crypto.randomBytes(32).toString('hex'), address=email.trim().toLowerCase();
+ await pool.query("INSERT INTO verification_requests(token_hash,email,expires_at) VALUES($1,$2,now()+interval '30 minutes')",[digest(token),address]);
+ const link=process.env.PUBLIC_BASE_URL+'/activate#'+token;
+ const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+process.env.RESEND_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({from:process.env.RESEND_FROM,to:[address],subject:'Verify your ONEPIXEL email',text:'Complete your account: '+link}),signal:AbortSignal.timeout(10000)});
+ if(!response.ok)throw Error('Mail unavailable');
+ res.status(202).json({message:'Check your email'});
+ }catch{res.status(503).json({error:'Verification unavailable'})}
+});
+app.get('/activate',(req,res)=>res.type('html').send(`<!doctype html><meta name="viewport" content="width=device-width"><title>ONEPIXEL activation</title><h1>Activate your account</h1><form id="f"><label>Password (12+ characters)<input type="password" id="p" minlength="12" maxlength="128" required></label><button>Activate</button></form><p id="r"></p><script>const token=location.hash.slice(1);history.replaceState(null,'',location.pathname);document.querySelector('#f').onsubmit=async e=>{e.preventDefault();try{const a=await fetch('/api/activate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,password:document.querySelector('#p').value})});document.querySelector('#r').textContent=a.ok?'Account activated.':'Activation failed or expired.'}catch{document.querySelector('#r').textContent='Unavailable'}}</script>`));
+app.post('/api/activate',async(req,res)=>{
+ if(process.env.ENABLE_ACCOUNTS!=='true')return res.sendStatus(503);
+ const {token,password}=req.body||{};
+ if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token)||typeof password!=='string'||password.length<12||password.length>128)return res.sendStatus(400);
+ const c=await pool.connect().catch(()=>null);if(!c)return res.sendStatus(503);
+ try{const salt=crypto.randomBytes(16).toString('hex'),hash=(await scrypt(password,salt,64)).toString('hex');
+ await c.query('BEGIN');
+ const r=await c.query('DELETE FROM verification_requests WHERE token_hash=$1 AND expires_at>now() RETURNING email',[digest(token)]);
+ if(!r.rowCount){await c.query('ROLLBACK');return res.sendStatus(400)}
+ const u=await c.query('INSERT INTO customers(email,password_hash,verified_at) VALUES($1,$2,now()) ON CONFLICT(email) DO NOTHING RETURNING id',[r.rows[0].email,salt+':'+hash]);
+ await c.query('COMMIT');res.sendStatus(u.rowCount?201:409);
+ }catch{await c.query('ROLLBACK').catch(()=>{});res.sendStatus(503)}finally{c.release()}
 });
 app.post('/api/login',async(req,res)=>{
  if(process.env.ENABLE_ACCOUNTS!=='true')return res.status(503).json({error:'Accounts disabled'});
@@ -99,6 +117,7 @@ async function start(){
  }
  const m=await c.query("SELECT name FROM schema_migrations WHERE name='002_customers'");
  if(!m.rowCount){await c.query(require('fs').readFileSync(require('path').join(__dirname,'db/002_customers.sql'),'utf8'));await c.query("INSERT INTO schema_migrations(name) VALUES ('002_customers')");}
+ await c.query('CREATE TABLE IF NOT EXISTS verification_requests(token_hash text PRIMARY KEY,email text NOT NULL,expires_at timestamptz NOT NULL)');
  await c.query('COMMIT');
  }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
  app.listen(process.env.PORT||3000,'0.0.0.0');
