@@ -3,6 +3,7 @@ const {Pool}=require('pg');
 const {rateLimit}=require('express-rate-limit');
 const app=express();
 app.disable('x-powered-by');
+app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'});next()});
 app.set('trust proxy',1);
 app.use(express.json({limit:'16kb'}));
 app.use('/api',rateLimit({windowMs:60000,limit:30}));
@@ -109,6 +110,23 @@ async function customerId(req){
  const r=await pool.query('SELECT s.customer_id FROM customer_sessions s JOIN customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.verified_at IS NOT NULL',[digest(token)]);
  return r.rows[0]?.customer_id||null;
 }
+app.post('/api/customer/reserve',async(req,res)=>{
+ if(process.env.ENABLE_ACCOUNTS!=='true'||process.env.ENABLE_CUSTOMER_RESERVATIONS!=='true')return res.sendStatus(503);
+ const {brand,website,x,y,w,h}=req.body||{};
+ if(![x,y,w,h].every(Number.isInteger)||x<0||y<0||w<1||h<1||x+w>100||y+h>100||typeof brand!=='string'||!brand.trim()||brand.length>100||typeof website!=='string'||website.length>500)return res.sendStatus(400);
+ try{const u=new URL(website);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)throw Error()}catch{return res.sendStatus(400)}
+ let c;
+ try{const id=await customerId(req);if(!id)return res.sendStatus(401);
+ await expireReservations();c=await pool.connect();await c.query('BEGIN');
+ const u=await c.query('SELECT email FROM customers WHERE id=$1 FOR UPDATE',[id]);
+ const pending=await c.query("SELECT count(*)::int AS n FROM orders WHERE customer_id=$1 AND status='pending'",[id]);
+ if(pending.rows[0].n>=3){await c.query('ROLLBACK');return res.sendStatus(429)}
+ const r=await c.query('SELECT reserve_space($1,$2,$3,$4,$5,$6,$7) AS id',[brand.trim(),u.rows[0].email,website,x,y,w,h]);
+ await c.query('UPDATE orders SET customer_id=$1 WHERE id=$2',[id,r.rows[0].id]);await c.query('COMMIT');
+ res.status(201).json({id:r.rows[0].id,amount_usd:w*h*100,status:'pending'});
+ }catch(e){if(c)await c.query('ROLLBACK').catch(()=>{});res.sendStatus(e.code==='23505'?409:503)}finally{if(c)c.release()}
+});
+app.post('/api/logout',async(req,res)=>{try{const token=(req.headers.cookie||'').match(/(?:^|;\\s*)onepixel_session=([a-f0-9]{64})(?:;|$)/)?.[1];if(token)await pool.query('DELETE FROM customer_sessions WHERE token_hash=$1',[digest(token)]);res.clearCookie('onepixel_session',{path:'/api',secure:true,httpOnly:true,sameSite:'strict'}).sendStatus(204)}catch{res.sendStatus(503)}});
 app.post('/api/customer/orders/:id/artwork',express.raw({type:'image/png',limit:'512kb'}),async(req,res)=>{
  if(process.env.ENABLE_ACCOUNTS!=='true')return res.sendStatus(503);
  if(!Buffer.isBuffer(req.body)||req.body.length<33||!req.body.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))||req.body.toString('ascii',12,16)!=='IHDR')return res.sendStatus(400);
