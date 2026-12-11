@@ -32,7 +32,7 @@ app.get('/api/readiness',async(req,res)=>{
  try{
  const r=await pool.query("SELECT count(*)::int AS reserved FROM occupied_cells WHERE order_id IS NULL");
  const m=await pool.query("SELECT count(*)::int AS migrations FROM schema_migrations WHERE name='001_reservations'");
- res.json({ok:r.rows[0].reserved===106&&m.rows[0].migrations===1,special_blocks:r.rows[0].reserved,mode:'staging'});
+ res.json({ok:r.rows[0].reserved===70&&m.rows[0].migrations===1,special_blocks:r.rows[0].reserved,mode:'staging'});
  }catch{res.status(503).json({ok:false})}
 });
 app.get('/api/self-test',async(req,res)=>{
@@ -188,9 +188,9 @@ async function start(){
  await c.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS artwork bytea, ADD COLUMN IF NOT EXISTS payment_reference text, ADD COLUMN IF NOT EXISTS paid_at timestamptz, ADD COLUMN IF NOT EXISTS country text, ADD COLUMN IF NOT EXISTS sector text, ADD COLUMN IF NOT EXISTS display_price text, ADD COLUMN IF NOT EXISTS business_address text, ADD COLUMN IF NOT EXISTS business_phone text, ADD COLUMN IF NOT EXISTS public_email text, ADD COLUMN IF NOT EXISTS whatsapp text');
  await c.query('CREATE UNIQUE INDEX IF NOT EXISTS orders_payment_reference_unique ON orders(payment_reference) WHERE payment_reference IS NOT NULL');
  await c.query('CREATE TABLE IF NOT EXISTS verification_requests(token_hash text PRIMARY KEY,email text NOT NULL,expires_at timestamptz NOT NULL)');
- const enai=await c.query("SELECT count(*)::int AS n FROM occupied_cells WHERE cell%100 BETWEEN 45 AND 54 AND cell/100 BETWEEN 45 AND 54 AND order_id IS NOT NULL");if(enai.rows[0].n)throw Error('ENAI area conflicts with existing orders');
- await c.query("DELETE FROM occupied_cells WHERE order_id IS NULL AND cell%100 BETWEEN 40 AND 59 AND cell/100 BETWEEN 40 AND 59 AND NOT (cell%100 BETWEEN 45 AND 54 AND cell/100 BETWEEN 45 AND 54)");
- await c.query("INSERT INTO occupied_cells(cell) SELECT y*100+x FROM generate_series(45,54) y CROSS JOIN generate_series(45,54) x ON CONFLICT(cell) DO NOTHING");
+ const enai=await c.query("SELECT count(*)::int AS n FROM occupied_cells WHERE cell%100 BETWEEN 46 AND 53 AND cell/100 BETWEEN 46 AND 53 AND order_id IS NOT NULL");if(enai.rows[0].n)throw Error('ENAI area conflicts with existing orders');
+ await c.query("DELETE FROM occupied_cells WHERE order_id IS NULL AND cell%100 BETWEEN 40 AND 59 AND cell/100 BETWEEN 40 AND 59 AND NOT (cell%100 BETWEEN 46 AND 53 AND cell/100 BETWEEN 46 AND 53)");
+ await c.query("INSERT INTO occupied_cells(cell) SELECT y*100+x FROM generate_series(46,53) y CROSS JOIN generate_series(46,53) x ON CONFLICT(cell) DO NOTHING");
  await c.query("INSERT INTO schema_migrations(name) VALUES ('003_enai_center') ON CONFLICT DO NOTHING");
  await c.query('COMMIT');
  }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
