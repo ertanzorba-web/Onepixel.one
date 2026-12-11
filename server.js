@@ -135,6 +135,13 @@ app.post('/api/admin/orders/:id/publish',adminAuth,async(req,res)=>{
  try{const r=await pool.query("UPDATE orders SET status='published' WHERE id=$1 AND status='paid' AND artwork IS NOT NULL RETURNING id",[req.params.id]);res.sendStatus(r.rowCount?204:409)}catch{res.sendStatus(503)}
 });
 app.get('/admin',(req,res)=>{res.set('Cache-Control','no-store');res.sendFile(require('path').join(__dirname,'admin.html'))});
+app.get('/api/published',async(req,res)=>{
+ try{const r=await pool.query("SELECT id,brand,website,x,y,w,h FROM orders WHERE status='published' AND artwork IS NOT NULL ORDER BY created_at");res.set('Cache-Control','public,max-age=30').json(r.rows)}catch{res.sendStatus(503)}
+});
+app.get('/api/published/:id/image',async(req,res)=>{
+ if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(req.params.id))return res.sendStatus(404);
+ try{const r=await pool.query("SELECT artwork FROM orders WHERE id=$1 AND status='published' AND artwork IS NOT NULL",[req.params.id]);if(!r.rowCount)return res.sendStatus(404);res.set({'Content-Type':'image/png','X-Content-Type-Options':'nosniff','Cache-Control':'public,max-age=30'}).send(r.rows[0].artwork)}catch{res.sendStatus(503)}
+});
 async function start(){
  if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL required');
  const c=await pool.connect();
