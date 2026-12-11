@@ -170,6 +170,14 @@ async function start(){
  await c.query('CREATE TABLE IF NOT EXISTS verification_requests(token_hash text PRIMARY KEY,email text NOT NULL,expires_at timestamptz NOT NULL)');
  await c.query('COMMIT');
  }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
- app.listen(process.env.PORT||3000,'0.0.0.0');
+ const server=app.listen(process.env.PORT||3000,'0.0.0.0',async()=>{
+ if(process.env.RUN_STARTUP_TESTS!=='true')return;
+ for(const path of ['/health','/api/readiness','/api/self-test','/api/published','/showcase']){
+ try{const response=await fetch('http://127.0.0.1:'+(process.env.PORT||3000)+path,{signal:AbortSignal.timeout(15000)});
+ const result=path==='/health'||path==='/api/readiness'||path==='/api/self-test'?await response.json():null;
+ console.log('ONEPIXEL_TEST',path,response.status,response.ok&&(!result||result.ok===true)?'PASS':'FAIL');
+ }catch{console.log('ONEPIXEL_TEST',path,'FAIL')}
+ }
+ });
 }
 start().catch(e=>{console.error('Startup migration failed',e.code||'unknown');process.exit(1)});
