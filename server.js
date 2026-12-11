@@ -103,6 +103,21 @@ app.get('/api/customer',async(req,res)=>{
  const o=await pool.query('SELECT id,brand,x,y,w,h,amount_usd,status,expires_at FROM orders WHERE customer_id=$1',[r.rows[0].id]);res.set('Cache-Control','no-store').json({email:r.rows[0].email,orders:o.rows});
  }catch{res.sendStatus(503)}
 });
+async function customerId(req){
+ const token=(req.headers.cookie||'').match(/(?:^|;\s*)onepixel_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+ if(!token)return null;
+ const r=await pool.query('SELECT s.customer_id FROM customer_sessions s JOIN customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.verified_at IS NOT NULL',[digest(token)]);
+ return r.rows[0]?.customer_id||null;
+}
+app.post('/api/customer/orders/:id/artwork',express.raw({type:'image/png',limit:'512kb'}),async(req,res)=>{
+ if(process.env.ENABLE_ACCOUNTS!=='true')return res.sendStatus(503);
+ if(!Buffer.isBuffer(req.body)||req.body.length<33||!req.body.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))||req.body.toString('ascii',12,16)!=='IHDR')return res.sendStatus(400);
+ const w=req.body.readUInt32BE(16),h=req.body.readUInt32BE(20);
+ if(!w||!h||w>1000||h>1000||!/^([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(req.params.id))return res.sendStatus(400);
+ try{const id=await customerId(req);if(!id)return res.sendStatus(401);
+ const r=await pool.query("UPDATE orders SET artwork=$1 WHERE id=$2 AND customer_id=$3 AND status='pending' AND expires_at>now() AND w*10*$4=h*10*$5 RETURNING id",[req.body,req.params.id,id,h,w]);res.sendStatus(r.rowCount?204:409);
+ }catch{res.sendStatus(503)}
+});
 async function start(){
  if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL required');
  const c=await pool.connect();
@@ -117,6 +132,7 @@ async function start(){
  }
  const m=await c.query("SELECT name FROM schema_migrations WHERE name='002_customers'");
  if(!m.rowCount){await c.query(require('fs').readFileSync(require('path').join(__dirname,'db/002_customers.sql'),'utf8'));await c.query("INSERT INTO schema_migrations(name) VALUES ('002_customers')");}
+ await c.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS artwork bytea');
  await c.query('CREATE TABLE IF NOT EXISTS verification_requests(token_hash text PRIMARY KEY,email text NOT NULL,expires_at timestamptz NOT NULL)');
  await c.query('COMMIT');
  }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
