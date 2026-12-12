@@ -8,6 +8,7 @@
   "dependencies": {
     "express": "^4.21.2",
     "pg": "^8.13.3",
-    "express-rate-limit": "^7.5.0"
+    "express-rate-limit": "^7.5.0",
+    "qrcode": "1.5.4"
   }
 }
